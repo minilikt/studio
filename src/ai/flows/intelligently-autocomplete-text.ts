@@ -1,0 +1,53 @@
+// Implemented the Genkit flow for intelligent text autocompletion, allowing users to write faster.
+
+'use server';
+
+/**
+ * @fileOverview A text autocompletion AI agent.
+ *
+ * - intelligentlyAutocompleteText - A function that handles the text autocompletion process.
+ * - IntelligentlyAutocompleteTextInput - The input type for the intelligentlyAutocompleteText function.
+ * - IntelligentlyAutocompleteTextOutput - The return type for the intelligentlyAutocompleteText function.
+ */
+
+import {ai} from '@/ai/genkit';
+import {z} from 'genkit';
+
+const IntelligentlyAutocompleteTextInputSchema = z.object({
+  partialText: z
+    .string()
+    .describe("The partial text that the user has already typed."),
+});
+export type IntelligentlyAutocompleteTextInput = z.infer<typeof IntelligentlyAutocompleteTextInputSchema>;
+
+const IntelligentlyAutocompleteTextOutputSchema = z.object({
+  completedText: z
+    .string()
+    .describe("The completed text, with the autocompletion added."),
+});
+export type IntelligentlyAutocompleteTextOutput = z.infer<typeof IntelligentlyAutocompleteTextOutputSchema>;
+
+export async function intelligentlyAutocompleteText(input: IntelligentlyAutocompleteTextInput): Promise<IntelligentlyAutocompleteTextOutput> {
+  return intelligentlyAutocompleteTextFlow(input);
+}
+
+const prompt = ai.definePrompt({
+  name: 'intelligentlyAutocompleteTextPrompt',
+  input: {schema: IntelligentlyAutocompleteTextInputSchema},
+  output: {schema: IntelligentlyAutocompleteTextOutputSchema},
+  prompt: `Complete the following text.  Return ONLY the completed text, do not include the original text. 
+
+Partial Text: {{{partialText}}}`,
+});
+
+const intelligentlyAutocompleteTextFlow = ai.defineFlow(
+  {
+    name: 'intelligentlyAutocompleteTextFlow',
+    inputSchema: IntelligentlyAutocompleteTextInputSchema,
+    outputSchema: IntelligentlyAutocompleteTextOutputSchema,
+  },
+  async input => {
+    const {output} = await prompt(input);
+    return output!;
+  }
+);
