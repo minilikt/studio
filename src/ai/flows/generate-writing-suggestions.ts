@@ -18,10 +18,18 @@ const GenerateWritingSuggestionsInputSchema = z.object({
 });
 export type GenerateWritingSuggestionsInput = z.infer<typeof GenerateWritingSuggestionsInputSchema>;
 
+const SuggestionSchema = z.object({
+  original: z.string().describe('The original text snippet with an error.'),
+  suggestion: z.string().describe('The suggested improvement for the text.'),
+  explanation: z.string().describe('A brief explanation of why the change is suggested.'),
+});
+
 const GenerateWritingSuggestionsOutputSchema = z.object({
-  suggestions: z.array(z.string()).describe('The writing suggestions.'),
+  suggestions: z.array(SuggestionSchema).describe('The writing suggestions.'),
 });
 export type GenerateWritingSuggestionsOutput = z.infer<typeof GenerateWritingSuggestionsOutputSchema>;
+export type Suggestion = z.infer<typeof SuggestionSchema>;
+
 
 export async function generateWritingSuggestions(
   input: GenerateWritingSuggestionsInput
@@ -35,7 +43,7 @@ const prompt = ai.definePrompt({
   output: {schema: GenerateWritingSuggestionsOutputSchema},
   prompt: `You are an AI writing assistant that provides writing suggestions to improve the clarity, grammar, and style of the given text.
 
-  Provide a list of suggestions for the following text:
+  Analyze the following text and provide a list of suggestions. For each suggestion, provide the original text snippet to be replaced, the suggested replacement, and a brief explanation.
   {{text}}
 
   Please limit the suggestions to 5 items.

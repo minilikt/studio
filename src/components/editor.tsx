@@ -3,7 +3,7 @@
 import { type Editor as EditorClass, useEditor, EditorContent, BubbleMenu } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
-import React, { useState, useTransition } from 'react';
+import React, { useState, useTransition, useImperativeHandle, forwardRef } from 'react';
 
 import {
   Bold,
@@ -44,6 +44,10 @@ type EditorProps = {
   onUpdate: ({ editor }: { editor: EditorClass }) => void;
 };
 
+export type EditorRef = {
+  replaceText: (original: string, replacement: string) => void;
+};
+
 const EditorToolbar = ({ editor }: { editor: EditorClass | null }) => {
   if (!editor) return null;
 
@@ -81,7 +85,7 @@ const EditorToolbar = ({ editor }: { editor: EditorClass | null }) => {
   );
 };
 
-export const Editor = ({ content, onUpdate }: EditorProps) => {
+export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate }, ref) => {
   const [aiResult, setAiResult] = useState('');
   const [aiAction, setAiAction] = useState<'summarize' | 'paraphrase' | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -116,6 +120,15 @@ export const Editor = ({ content, onUpdate }: EditorProps) => {
       },
     },
   });
+
+  useImperativeHandle(ref, () => ({
+    replaceText(original, replacement) {
+      if (!editor) return;
+      const originalHTML = editor.getHTML();
+      const newHTML = originalHTML.replace(original, replacement);
+      editor.commands.setContent(newHTML, true);
+    },
+  }));
 
   const handleAutocomplete = (text: string) => {
     if (!editor || isPending) return;
@@ -210,4 +223,5 @@ export const Editor = ({ content, onUpdate }: EditorProps) => {
       </AlertDialog>
     </div>
   );
-};
+});
+Editor.displayName = 'Editor';

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useTransition } from 'react';
-import { generateWritingSuggestions } from '@/ai/flows/generate-writing-suggestions';
+import { generateWritingSuggestions, Suggestion } from '@/ai/flows/generate-writing-suggestions';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -14,9 +14,9 @@ import {
 } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Editor } from '@/components/editor';
+import { Editor, EditorRef } from '@/components/editor';
 import { Header } from '@/components/header';
-import { WandSparkles } from 'lucide-react';
+import { WandSparkles, Wrench } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 const initialContent = `
@@ -33,9 +33,10 @@ const initialContent = `
 
 export default function Home() {
   const [content, setContent] = useState<string>(initialContent);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [isPending, startTransition] = useTransition();
   const { toast } = useToast();
+  const editorRef = React.useRef<EditorRef>(null);
 
   const handleGetSuggestions = () => {
     startTransition(async () => {
@@ -53,12 +54,19 @@ export default function Home() {
     });
   };
 
+  const applySuggestion = (suggestion: Suggestion) => {
+    if (editorRef.current) {
+      editorRef.current.replaceText(suggestion.original, suggestion.suggestion);
+    }
+  };
+
   return (
     <div className="flex flex-col min-h-screen bg-background">
       <Header />
       <main className="flex-1 w-full max-w-7xl mx-auto p-4 md:p-6 grid lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 bg-card rounded-lg shadow-sm">
           <Editor
+            ref={editorRef}
             content={content}
             onUpdate={({ editor }) => {
               setContent(editor.getHTML());
@@ -80,18 +88,28 @@ export default function Home() {
               <ScrollArea className="h-96 pr-4">
                 {isPending ? (
                   <div className="space-y-4">
-                    <Skeleton className="h-16 w-full" />
-                    <Skeleton className="h-16 w-full" />
-                    <Skeleton className="h-16 w-full" />
+                    <Skeleton className="h-24 w-full" />
+                    <Skeleton className="h-24 w-full" />
+                    <Skeleton className="h-24 w-full" />
                   </div>
                 ) : suggestions.length > 0 ? (
                   <ul className="space-y-3">
                     {suggestions.map((suggestion, index) => (
                       <li
                         key={index}
-                        className="bg-secondary/50 p-3 rounded-md text-sm text-secondary-foreground"
+                        className="bg-secondary/50 p-3 rounded-md text-sm text-secondary-foreground flex flex-col gap-2"
                       >
-                        {suggestion}
+                        <p>{suggestion.explanation}</p>
+                        <div className="flex items-center justify-between gap-2">
+                          <code className="text-xs bg-background/50 px-2 py-1 rounded-md">
+                            <span className="text-red-500 line-through">{suggestion.original}</span>
+                            <span className="text-green-500 ml-2">{suggestion.suggestion}</span>
+                          </code>
+                           <Button size="sm" variant="outline" onClick={() => applySuggestion(suggestion)}>
+                            <Wrench className="w-4 h-4 mr-2"/>
+                            Fix it
+                           </Button>
+                        </div>
                       </li>
                     ))}
                   </ul>
