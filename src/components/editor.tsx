@@ -142,15 +142,17 @@ const AutocompleteExtension = (
         return;
       }
 
-      const text = doc.textBetween(0, from, "\n");
-      if (!text.trim()) {
+      const textBeforeCursor = doc.textBetween(0, from, "\n");
+      const trimmedText = textBeforeCursor.trim();
+      
+      if (!trimmedText || trimmedText.endsWith('.')) {
         setCompletion(null);
         return;
       }
       
       try {
         const documentContext = getDocumentContext();
-        const result = await intelligentlyAutocompleteText({ partialText: text, documentContext });
+        const result = await intelligentlyAutocompleteText({ partialText: textBeforeCursor, documentContext });
         if (result.completedText) {
           setCompletion(result.completedText);
         } else {
