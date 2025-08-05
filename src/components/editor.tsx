@@ -53,6 +53,7 @@ const debounce = (func: (...args: any[]) => void, delay: number) => {
   };
 };
 
+// This is a simplified find and replace utility for ProseMirror
 const findAndReplace = (
   tr: Transaction,
   search: string,
@@ -226,6 +227,8 @@ type EditorProps = {
 
 export type EditorRef = {
   applySuggestions: (suggestions: Suggestion[]) => void;
+  getHTML: () => string;
+  setContent: (content: string) => void;
 };
 
 
@@ -328,6 +331,10 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
       });
       
       editor.view.dispatch(tr);
+    },
+    getHTML: () => editor?.getHTML() || '',
+    setContent: (newContent: string) => {
+      editor?.commands.setContent(newContent);
     },
   }));
 

@@ -2,11 +2,12 @@
 
 import React, { useState, useTransition, useEffect, useCallback } from 'react';
 import { contextualizeText, Suggestion } from '@/ai/flows/contextualize-text';
+import { formatText } from '@/ai/flows/format-text';
 
 import { Button } from '@/components/ui/button';
 import { Editor, EditorRef } from '@/components/editor';
 import { Header } from '@/components/header';
-import { WandSparkles } from 'lucide-react';
+import { WandSparkles, Pilcrow } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 const initialContent = `
@@ -26,6 +27,7 @@ const DOCUMENT_LOG_KEY = 'documentLog';
 export default function Home() {
   const [content, setContent] = useState<string>('');
   const [isPending, startTransition] = useTransition();
+  const [isFormatting, startFormattingTransition] = useTransition();
   const { toast } = useToast();
   const editorRef = React.useRef<EditorRef>(null);
 
@@ -60,9 +62,32 @@ export default function Home() {
     });
   };
 
+  const handleFormatDocument = () => {
+    if (!editorRef.current) return;
+
+    startFormattingTransition(async () => {
+      try {
+        const currentContent = editorRef.current?.getHTML() || '';
+        const result = await formatText({ text: currentContent });
+        editorRef.current?.setContent(result.formattedText);
+      } catch (error) {
+        console.error('Error formatting document:', error);
+        toast({
+          variant: 'destructive',
+          title: 'Error',
+          description: 'Failed to format the document.',
+        });
+      }
+    });
+  };
+
   return (
     <div className="flex flex-col min-h-screen bg-background">
       <Header>
+        <Button onClick={handleFormatDocument} disabled={isFormatting}>
+          <Pilcrow className="mr-2 h-4 w-4" />
+          {isFormatting ? 'Formatting...' : 'Format Document'}
+        </Button>
         <Button onClick={handleGetSuggestions} disabled={isPending}>
           <WandSparkles className="mr-2 h-4 w-4" />
           {isPending ? 'Getting Suggestions...' : 'Get Suggestions'}
