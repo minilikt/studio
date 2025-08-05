@@ -39,7 +39,10 @@ const prompt = ai.definePrompt({
   name: 'intelligentlyAutocompleteTextPrompt',
   input: {schema: IntelligentlyAutocompleteTextInputSchema},
   output: {schema: IntelligentlyAutocompleteTextOutputSchema},
-  prompt: `Complete the following text based on the context of the entire document. Return ONLY the completed text, do not include the original text.
+  prompt: `You are an AI writing assistant. Your goal is to continue writing the document from where the user left off.
+You have been given the full document for context.
+Based on the provided text, continue writing the next sentence or paragraph.
+Return ONLY the new text you have generated. Do not include the original text.
 
 Document Context:
 {{#if documentContext}}
@@ -48,7 +51,9 @@ Document Context:
   No additional context provided.
 {{/if}}
 
-Partial Text: {{{partialText}}}`,
+Start of User's Text:
+{{{partialText}}}
+  `,
 });
 
 const intelligentlyAutocompleteTextFlow = ai.defineFlow(
