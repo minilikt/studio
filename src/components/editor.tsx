@@ -3,7 +3,10 @@
 import { type Editor as EditorClass, useEditor, EditorContent, BubbleMenu } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
-import React, { useState, useTransition, useImperativeHandle, forwardRef } from 'react';
+import { Extension, EditorState } from '@tiptap/core';
+import { Decoration, DecorationSet } from 'prosemirror-view';
+import { Plugin, PluginKey } from 'prosemirror-state';
+import React, { useState, useTransition, useImperativeHandle, forwardRef, useCallback, useRef, useEffect } from 'react';
 
 import {
   Bold,
@@ -48,6 +51,104 @@ export type EditorRef = {
   replaceText: (original: string, replacement: string) => void;
 };
 
+// Debounce function
+const debounce = (func: (...args: any[]) => void, delay: number) => {
+  let timeout: NodeJS.Timeout;
+  return (...args: any[]) => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => func(...args), delay);
+  };
+};
+
+const AutocompleteExtension = (
+  setCompletion: (completion: string | null) => void,
+  getCompletion: () => string | null,
+  isPending: boolean
+) => Extension.create({
+  name: 'autocomplete',
+
+  addProseMirrorPlugins() {
+    const fetchCompletion = async (state: EditorState) => {
+      const { doc, selection } = state;
+      const { from, to } = selection;
+      if (from !== to) { // Don't fetch if there's a selection
+        setCompletion(null);
+        return;
+      }
+
+      const text = doc.textBetween(0, from, "\n");
+      if (!text.trim()) {
+        setCompletion(null);
+        return;
+      }
+      
+      try {
+        const result = await intelligentlyAutocompleteText({ partialText: text });
+        if (result.completedText) {
+          setCompletion(result.completedText);
+        } else {
+          setCompletion(null);
+        }
+      } catch (e) {
+        console.error(e);
+        setCompletion(null);
+      }
+    };
+
+    const debouncedFetch = debounce(fetchCompletion, 750);
+
+    return [
+      new Plugin({
+        key: new PluginKey('autocomplete-listener'),
+        view: () => ({
+          update: (view, prevState) => {
+            const docChanged = !prevState.doc.eq(view.state.doc);
+            const selectionChanged = !prevState.selection.eq(view.state.selection);
+            
+            if (docChanged || selectionChanged) {
+              setCompletion(null);
+              if (docChanged) {
+                 if (!isPending) debouncedFetch(view.state);
+              }
+            }
+          }
+        })
+      }),
+      new Plugin({
+        key: new PluginKey('autocomplete-widget'),
+        state: {
+          init: () => DecorationSet.empty,
+          apply(tr, set) {
+            set = set.map(tr.mapping, tr.doc);
+
+            const completion = getCompletion();
+            const { selection } = tr;
+
+            if (completion && selection.empty) {
+              const widget = Decoration.widget(selection.from, () => {
+                const span = document.createElement('span');
+                span.className = 'suggestion-widget';
+                span.textContent = completion;
+                return span;
+              });
+              set = DecorationSet.create(tr.doc, [widget]);
+            } else {
+              set = DecorationSet.empty;
+            }
+
+            return set;
+          },
+        },
+        props: {
+          decorations(state) {
+            return this.getState(state);
+          },
+        },
+      }),
+    ];
+  },
+});
+
 const EditorToolbar = ({ editor }: { editor: EditorClass | null }) => {
   if (!editor) return null;
 
@@ -88,8 +189,16 @@ const EditorToolbar = ({ editor }: { editor: EditorClass | null }) => {
 export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate }, ref) => {
   const [aiResult, setAiResult] = useState('');
   const [aiAction, setAiAction] = useState<'summarize' | 'paraphrase' | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isAiActionPending, startAiActionTransition] = useTransition();
   const { toast } = useToast();
+
+  const [completion, setCompletion] = useState<string | null>(null);
+  const completionRef = useRef(completion);
+  useEffect(() => {
+    completionRef.current = completion;
+  }, [completion]);
+
+  const [isAutocompletePending, startAutocompleteTransition] = useTransition();
 
   const editor = useEditor({
     extensions: [
@@ -97,6 +206,7 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
       Placeholder.configure({
         placeholder: 'Write something amazing...',
       }),
+      AutocompleteExtension(setCompletion, () => completionRef.current, isAutocompletePending),
     ],
     content: content,
     onUpdate: onUpdate,
@@ -105,16 +215,11 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
         class: 'prose dark:prose-invert focus:outline-none leading-relaxed',
       },
       handleKeyDown: (view, event) => {
-        if (event.key === 'Tab') {
-          const { from, to } = view.state.selection;
-          if (from === to) { // only for cursor, not selection
-            const line = view.state.doc.lineAt(from);
-            if (line.to === from) { // cursor at end of line
-              event.preventDefault();
-              handleAutocomplete(line.text);
-              return true;
-            }
-          }
+        if (event.key === 'Tab' && completionRef.current) {
+          event.preventDefault();
+          view.dispatch(view.state.tr.insertText(completionRef.current));
+          setCompletion(null);
+          return true;
         }
         return false;
       },
@@ -130,19 +235,6 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
     },
   }));
 
-  const handleAutocomplete = (text: string) => {
-    if (!editor || isPending) return;
-    toast({ title: '🤖 Generating autocompletion...' });
-    startTransition(async () => {
-      try {
-        const result = await intelligentlyAutocompleteText({ partialText: text });
-        editor.chain().focus().insertContent(result.completedText).run();
-      } catch (e) {
-        toast({ variant: 'destructive', title: 'Error', description: 'Could not fetch autocompletion.' });
-      }
-    });
-  };
-
   const getSelectedText = () => {
     if (!editor) return '';
     const { from, to } = editor.state.selection;
@@ -157,7 +249,7 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
       return;
     }
     setAiAction(action);
-    startTransition(async () => {
+    startAiActionTransition(async () => {
       try {
         if (action === 'summarize') {
           const result = await summarizeText({ text });
@@ -190,11 +282,11 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
           className="bg-card border border-border shadow-lg rounded-lg p-1 flex items-center gap-1"
         >
           <Button variant="ghost" size="sm" onClick={() => handleAiAction('summarize')}>
-            {isPending && aiAction === 'summarize' ? <LoaderCircle className="w-4 h-4 animate-spin"/> : <BookText className="w-4 h-4" />}
+            {isAiActionPending && aiAction === 'summarize' ? <LoaderCircle className="w-4 h-4 animate-spin"/> : <BookText className="w-4 h-4" />}
             <span className="ml-2">Summarize</span>
           </Button>
           <Button variant="ghost" size="sm" onClick={() => handleAiAction('paraphrase')}>
-             {isPending && aiAction === 'paraphrase' ? <LoaderCircle className="w-4 h-4 animate-spin"/> : <MessageSquareQuote className="w-4 h-4" />}
+             {isAiActionPending && aiAction === 'paraphrase' ? <LoaderCircle className="w-4 h-4 animate-spin"/> : <MessageSquareQuote className="w-4 h-4" />}
             <span className="ml-2">Paraphrase</span>
           </Button>
         </BubbleMenu>

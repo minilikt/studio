@@ -29,7 +29,7 @@ const initialContent = `
 <ul>
   <li><p><strong>Select text</strong> to see a bubble menu with options to <strong>Summarize</strong> or <strong>Paraphrase</strong>.</p></li>
   <li><p>Type some text and click the <strong>Get Suggestions</strong> button on the right to see AI-powered writing advice.</p></li>
-  <li><p>Press <code>Tab</code> at the end of a sentence for an <strong>AI auto-completion</strong>.</p></li>
+  <li><p>Start typing and wait for a moment to see an AI auto-completion suggestion. Press <code>Tab</code> to accept it.</p></li>
 </ul>
 <p>Enjoy a clean, modern interface with a light theme, soft teal accents, and ample white space to help you focus.</p>
 `;

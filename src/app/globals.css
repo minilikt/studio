@@ -138,4 +138,8 @@ body {
     pointer-events: none;
     height: 0;
   }
+
+  .tiptap .suggestion-widget {
+    @apply text-muted-foreground opacity-70;
+  }
 }
