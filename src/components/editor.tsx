@@ -53,7 +53,11 @@ const debounce = (func: (...args: any[]) => void, delay: number) => {
   };
 };
 
-// This is a simplified find and replace utility for ProseMirror
+// Helper to escape special characters for RegExp
+const escapeRegExp = (string: string) => {
+  return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+};
+
 const findAndReplace = (
   tr: Transaction,
   search: string,
@@ -62,16 +66,16 @@ const findAndReplace = (
   suggestion: Suggestion
 ) => {
   let changes = false;
+  const searchRegex = new RegExp(escapeRegExp(search), 'g');
+  
   tr.doc.descendants((node, pos) => {
     if (!node.isText) {
-      return;
+      return true;
     }
 
-    const text = node.text;
+    const text = node.text ?? '';
     let match;
-    const regex = new RegExp(RegExp.escape(search), 'g');
-    
-    while ((match = regex.exec(text)) !== null) {
+    while ((match = searchRegex.exec(text)) !== null) {
       changes = true;
       const from = pos + match.index;
       const to = from + match[0].length;
@@ -82,15 +86,10 @@ const findAndReplace = (
       });
       tr.addMark(from, to, mark);
     }
+    return true;
   });
   return changes;
 };
-
-// Helper to escape special characters for RegExp
-RegExp.escape = function(string) {
-    return string.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-};
-
 
 const SuggestionMark = Mark.create({
   name: 'suggestion',
@@ -231,6 +230,7 @@ export type EditorRef = {
   applySuggestions: (suggestions: Suggestion[]) => void;
   getHTML: () => string;
   setContent: (content: string) => void;
+  insertContent: (content: string) => void;
 };
 
 
@@ -313,6 +313,29 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
         }
         return false;
       },
+      handleClickOn: (view, pos, node, nodePos, event, direct) => {
+        if (direct) {
+          const suggestionMark = view.state.schema.marks.suggestion;
+          const marks = view.state.doc.resolve(pos).marks();
+          const suggestion = marks.find(mark => mark.type === suggestionMark);
+
+          if (suggestion) {
+            let start = -1, end = -1;
+            view.state.doc.nodesBetween(nodePos, nodePos + node.nodeSize, (n, p) => {
+              if (n.marks.some(m => m.eq(suggestion))) {
+                if (start === -1) start = p;
+                end = p + n.textContent.length;
+              }
+            });
+             if (start !== -1 && end !== -1) {
+              setActiveSuggestion({ ...suggestion.attrs, from: start, to: end } as Suggestion & { from: number; to: number });
+              return true; 
+            }
+          }
+        }
+        setActiveSuggestion(null);
+        return false;
+      },
     },
   });
 
@@ -336,52 +359,13 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
     },
     getHTML: () => editor?.getHTML() || '',
     setContent: (newContent: string) => {
-      editor?.commands.setContent(newContent);
+      editor?.commands.setContent(newContent, true);
+    },
+    insertContent: (contentToInsert: string) => {
+      editor?.chain().focus().insertContent(contentToInsert).run();
     },
   }));
-
-  useEffect(() => {
-    if (!editor) return;
   
-    const handleTransaction = ({ transaction }: { transaction: any }) => {
-      const { selection } = transaction;
-      const suggestionMark = editor.schema.marks.suggestion;
-      const marks = editor.state.doc.resolve(selection.from).marks().filter(mark => mark.type === suggestionMark);
-  
-      if (marks.length > 0) {
-        const mark = marks[0];
-        const { from, to } = editor.state.selection
-        
-        // This is a bit of a hack to find the start and end position of the mark
-        let start = -1, end = -1;
-        editor.state.doc.nodesBetween(from, to, (node, pos) => {
-            if(start === -1 && node.marks.includes(mark)){
-                start = pos;
-            }
-            if(start !== -1 && !node.marks.includes(mark)){
-                if(end === -1){
-                    end = pos;
-                }
-            }
-        });
-        if(start !== -1 && end === -1){
-            end = editor.state.doc.content.size;
-        }
-
-        setActiveSuggestion({ ...mark.attrs, from: start, to: end } as Suggestion & { from: number; to: number });
-      } else {
-        setActiveSuggestion(null);
-      }
-    };
-  
-    editor.on('transaction', handleTransaction);
-  
-    return () => {
-      editor.off('transaction', handleTransaction);
-    };
-  }, [editor]);
-  
-
   const getSelectedText = () => {
     if (!editor) return '';
     const { from, to } = editor.state.selection;
