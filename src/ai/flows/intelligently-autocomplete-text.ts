@@ -17,6 +17,10 @@ const IntelligentlyAutocompleteTextInputSchema = z.object({
   partialText: z
     .string()
     .describe("The partial text that the user has already typed."),
+  documentContext: z
+    .string()
+    .optional()
+    .describe('The full document content to provide context.'),
 });
 export type IntelligentlyAutocompleteTextInput = z.infer<typeof IntelligentlyAutocompleteTextInputSchema>;
 
@@ -35,7 +39,14 @@ const prompt = ai.definePrompt({
   name: 'intelligentlyAutocompleteTextPrompt',
   input: {schema: IntelligentlyAutocompleteTextInputSchema},
   output: {schema: IntelligentlyAutocompleteTextOutputSchema},
-  prompt: `Complete the following text.  Return ONLY the completed text, do not include the original text. 
+  prompt: `Complete the following text based on the context of the entire document. Return ONLY the completed text, do not include the original text.
+
+Document Context:
+{{#if documentContext}}
+  {{documentContext}}
+{{else}}
+  No additional context provided.
+{{/if}}
 
 Partial Text: {{{partialText}}}`,
 });

@@ -13,6 +13,10 @@ import {z} from 'genkit';
 
 const ParaphraseTextInputSchema = z.object({
   text: z.string().describe('The text to paraphrase.'),
+  documentContext: z
+    .string()
+    .optional()
+    .describe('The full document content to provide context.'),
 });
 export type ParaphraseTextInput = z.infer<typeof ParaphraseTextInputSchema>;
 
@@ -29,7 +33,17 @@ const paraphraseTextPrompt = ai.definePrompt({
   name: 'paraphraseTextPrompt',
   input: {schema: ParaphraseTextInputSchema},
   output: {schema: ParaphraseTextOutputSchema},
-  prompt: `Please paraphrase the following text:\n\n{{text}}`,
+  prompt: `Please paraphrase the following text, using the provided document for context.
+
+Document Context:
+{{#if documentContext}}
+  {{documentContext}}
+{{else}}
+  No additional context provided.
+{{/if}}
+
+Text to Paraphrase:
+{{text}}`,
 });
 
 const paraphraseTextFlow = ai.defineFlow(

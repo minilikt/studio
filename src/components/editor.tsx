@@ -3,7 +3,7 @@
 import { type Editor as EditorClass, useEditor, EditorContent, BubbleMenu } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
-import { Extension, EditorState } from '@tiptap/core';
+import { Extension, EditorState, Mark, MarkType, Transaction } from '@tiptap/core';
 import { Decoration, DecorationSet } from 'prosemirror-view';
 import { Plugin, PluginKey } from 'prosemirror-state';
 import React, { useState, useTransition, useImperativeHandle, forwardRef, useCallback, useRef, useEffect } from 'react';
@@ -21,6 +21,7 @@ import {
   BookText,
   WandSparkles,
   LoaderCircle,
+  Wrench
 } from 'lucide-react';
 import { Toggle } from '@/components/ui/toggle';
 import { Separator } from '@/components/ui/separator';
@@ -41,15 +42,7 @@ import { useToast } from '@/hooks/use-toast';
 import { intelligentlyAutocompleteText } from '@/ai/flows/intelligently-autocomplete-text';
 import { summarizeText } from '@/ai/flows/summarize-text';
 import { paraphraseText } from '@/ai/flows/paraphrase-text';
-
-type EditorProps = {
-  content: string;
-  onUpdate: ({ editor }: { editor: EditorClass }) => void;
-};
-
-export type EditorRef = {
-  replaceText: (original: string, replacement: string) => void;
-};
+import { Suggestion } from '@/ai/flows/contextualize-text';
 
 // Debounce function
 const debounce = (func: (...args: any[]) => void, delay: number) => {
@@ -60,10 +53,82 @@ const debounce = (func: (...args: any[]) => void, delay: number) => {
   };
 };
 
+const findAndReplace = (
+  tr: Transaction,
+  search: string,
+  replaceWith: string,
+  markType: MarkType,
+  suggestion: Suggestion
+) => {
+  let changes = false;
+  tr.doc.descendants((node, pos) => {
+    if (!node.isText) {
+      return;
+    }
+
+    const text = node.text;
+    let match;
+    const regex = new RegExp(RegExp.escape(search), 'g');
+    
+    while ((match = regex.exec(text)) !== null) {
+      changes = true;
+      const from = pos + match.index;
+      const to = from + match[0].length;
+      const mark = markType.create({
+        ...suggestion,
+        from,
+        to,
+      });
+      tr.addMark(from, to, mark);
+    }
+  });
+  return changes;
+};
+
+// Helper to escape special characters for RegExp
+RegExp.escape = function(string) {
+    return string.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+};
+
+
+const SuggestionMark = Mark.create({
+  name: 'suggestion',
+  
+  addOptions() {
+    return {
+      HTMLAttributes: {},
+    };
+  },
+
+  parseHTML() {
+    return [
+      {
+        tag: 'suggestion-mark',
+      },
+    ];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['suggestion-mark', HTMLAttributes, 0];
+  },
+
+  addAttributes() {
+    return {
+      original: { default: null },
+      suggestion: { default: null },
+      explanation: { default: null },
+      from: { default: null },
+      to: { default: null },
+    };
+  },
+});
+
+
 const AutocompleteExtension = (
   setCompletion: (completion: string | null) => void,
   getCompletion: () => string | null,
-  isPending: boolean
+  isPending: boolean,
+  getDocumentContext: () => string
 ) => Extension.create({
   name: 'autocomplete',
 
@@ -71,7 +136,7 @@ const AutocompleteExtension = (
     const fetchCompletion = async (state: EditorState) => {
       const { doc, selection } = state;
       const { from, to } = selection;
-      if (from !== to) { // Don't fetch if there's a selection
+      if (from !== to) { 
         setCompletion(null);
         return;
       }
@@ -83,7 +148,8 @@ const AutocompleteExtension = (
       }
       
       try {
-        const result = await intelligentlyAutocompleteText({ partialText: text });
+        const documentContext = getDocumentContext();
+        const result = await intelligentlyAutocompleteText({ partialText: text, documentContext });
         if (result.completedText) {
           setCompletion(result.completedText);
         } else {
@@ -149,6 +215,16 @@ const AutocompleteExtension = (
   },
 });
 
+type EditorProps = {
+  content: string;
+  onUpdate: ({ editor }: { editor: EditorClass }) => void;
+};
+
+export type EditorRef = {
+  applySuggestions: (suggestions: Suggestion[]) => void;
+};
+
+
 const EditorToolbar = ({ editor }: { editor: EditorClass | null }) => {
   if (!editor) return null;
 
@@ -198,7 +274,11 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
     completionRef.current = completion;
   }, [completion]);
 
-  const [isAutocompletePending, startAutocompleteTransition] = useTransition();
+  const [isAutocompletePending] = useTransition();
+
+  const getDocumentContext = useCallback(() => {
+    return localStorage.getItem('documentLog') || '';
+  }, []);
 
   const editor = useEditor({
     extensions: [
@@ -206,7 +286,8 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
       Placeholder.configure({
         placeholder: 'Write something amazing...',
       }),
-      AutocompleteExtension(setCompletion, () => completionRef.current, isAutocompletePending),
+      SuggestionMark,
+      AutocompleteExtension(setCompletion, () => completionRef.current, isAutocompletePending, getDocumentContext),
     ],
     content: content,
     onUpdate: onUpdate,
@@ -226,14 +307,67 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
     },
   });
 
+  const [activeSuggestion, setActiveSuggestion] = useState<Suggestion & { from: number; to: number } | null>(null);
+
   useImperativeHandle(ref, () => ({
-    replaceText(original, replacement) {
+    applySuggestions(suggestions: Suggestion[]) {
       if (!editor) return;
-      const originalHTML = editor.getHTML();
-      const newHTML = originalHTML.replace(original, replacement);
-      editor.commands.setContent(newHTML, true);
+      const { tr } = editor.state;
+      const suggestionMark = editor.schema.marks.suggestion;
+
+      // First, remove all existing suggestion marks
+      tr.removeMark(0, editor.state.doc.content.size, suggestionMark);
+
+      // Then, add the new ones
+      suggestions.forEach((suggestion) => {
+        findAndReplace(tr, suggestion.original, suggestion.suggestion, suggestionMark, suggestion);
+      });
+      
+      editor.view.dispatch(tr);
     },
   }));
+
+  useEffect(() => {
+    if (!editor) return;
+  
+    const handleTransaction = ({ transaction }: { transaction: any }) => {
+      const { selection } = transaction;
+      const suggestionMark = editor.schema.marks.suggestion;
+      const marks = editor.state.doc.resolve(selection.from).marks().filter(mark => mark.type === suggestionMark);
+  
+      if (marks.length > 0) {
+        const mark = marks[0];
+        const { from, to } = editor.state.selection
+        
+        // This is a bit of a hack to find the start and end position of the mark
+        let start = -1, end = -1;
+        editor.state.doc.nodesBetween(from, to, (node, pos) => {
+            if(start === -1 && node.marks.includes(mark)){
+                start = pos;
+            }
+            if(start !== -1 && !node.marks.includes(mark)){
+                if(end === -1){
+                    end = pos;
+                }
+            }
+        });
+        if(start !== -1 && end === -1){
+            end = editor.state.doc.content.size;
+        }
+
+        setActiveSuggestion({ ...mark.attrs, from: start, to: end } as Suggestion & { from: number; to: number });
+      } else {
+        setActiveSuggestion(null);
+      }
+    };
+  
+    editor.on('transaction', handleTransaction);
+  
+    return () => {
+      editor.off('transaction', handleTransaction);
+    };
+  }, [editor]);
+  
 
   const getSelectedText = () => {
     if (!editor) return '';
@@ -255,7 +389,8 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
           const result = await summarizeText({ text });
           setAiResult(result.summary);
         } else if (action === 'paraphrase') {
-          const result = await paraphraseText({ text });
+          const documentContext = getDocumentContext();
+          const result = await paraphraseText({ text, documentContext });
           setAiResult(result.paraphrasedText);
         }
       } catch (e) {
@@ -271,13 +406,21 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
     setAiAction(null);
     setAiResult('');
   };
+  
+  const handleApplySuggestion = (suggestion: Suggestion & { from: number; to: number }) => {
+    if (!editor) return;
+    editor.chain().focus().setTextSelection({ from: suggestion.from, to: suggestion.to }).insertContent(suggestion.suggestion).run();
+    setActiveSuggestion(null);
+  };
 
   return (
     <div className="w-full h-full flex flex-col">
       <EditorToolbar editor={editor} />
       {editor && (
+        <>
         <BubbleMenu
           editor={editor}
+          shouldShow={({ editor }) => !editor.isActive('suggestion') && editor.state.selection.from !== editor.state.selection.to}
           tippyOptions={{ duration: 100 }}
           className="bg-card border border-border shadow-lg rounded-lg p-1 flex items-center gap-1"
         >
@@ -290,6 +433,31 @@ export const Editor = forwardRef<EditorRef, EditorProps>(({ content, onUpdate },
             <span className="ml-2">Paraphrase</span>
           </Button>
         </BubbleMenu>
+        
+        {activeSuggestion && (
+          <BubbleMenu
+            editor={editor}
+            shouldShow={() => !!activeSuggestion}
+            tippyOptions={{
+              duration: 100,
+              placement: 'bottom',
+              onHide: () => setActiveSuggestion(null),
+            }}
+            className="bg-card border border-border shadow-lg rounded-lg p-2 flex flex-col items-start gap-2"
+          >
+            <div className="text-sm font-medium">Suggestion:</div>
+            <code className="text-xs bg-background/50 px-2 py-1 rounded-md">
+              <span className="text-red-500 line-through">{activeSuggestion.original}</span>
+              <span className="text-green-500 ml-2">{activeSuggestion.suggestion}</span>
+            </code>
+            <p className="text-xs text-muted-foreground">{activeSuggestion.explanation}</p>
+            <Button size="sm" variant="outline" onClick={() => handleApplySuggestion(activeSuggestion)}>
+              <Wrench className="w-4 h-4 mr-2" />
+              Apply
+            </Button>
+          </BubbleMenu>
+        )}
+        </>
       )}
       <EditorContent editor={editor} className="flex-grow overflow-y-auto rounded-b-lg border-x border-b border-input" />
       

@@ -142,4 +142,8 @@ body {
   .tiptap .suggestion-widget {
     @apply text-muted-foreground opacity-70;
   }
+  
+  suggestion-mark {
+    @apply underline decoration-yellow-500 decoration-2 underline-offset-2 cursor-pointer;
+  }
 }
