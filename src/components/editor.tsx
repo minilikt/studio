@@ -191,10 +191,14 @@ const AutocompleteExtension = (
             const { selection } = tr;
 
             if (completion && selection.empty) {
-              const widget = Decoration.widget(selection.from, () => {
+              const widget = Decoration.widget(selection.from, (view) => {
                 const span = document.createElement('span');
                 span.className = 'suggestion-widget';
                 span.textContent = completion;
+                span.onclick = () => {
+                  view.dispatch(view.state.tr.insertText(completion));
+                  setCompletion(null);
+                };
                 return span;
               });
               set = DecorationSet.create(tr.doc, [widget]);
